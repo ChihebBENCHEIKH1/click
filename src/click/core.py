@@ -3815,13 +3815,20 @@ class Option(Parameter):
 
     def get_error_hint(self, ctx: Context | None) -> str:
         result = super().get_error_hint(ctx)
-        if self.show_envvar and self.envvar:
-            envvars = [self.envvar] if isinstance(self.envvar, str) else self.envvar
-            # An environment variable is allowed to feature a space or a comma on all
-            # platforms, hence the quotes around each.
-            var_str = ", ".join(f"'{var}'" for var in envvars)
-            result += f" (env var: {var_str})"
-        return result
+        if not self.show_envvar:
+            return result
+
+        envvar = self.envvar or self._get_auto_envvar_name(ctx)
+        if not envvar:
+            return result
+
+        if isinstance(envvar, str):
+            envvar = (envvar,)
+
+        # Quote each name because environment variable names can contain spaces
+        # and commas.
+        var_str = ", ".join(f"'{var}'" for var in envvar)
+        return f"{result} (env var: {var_str})"
 
     def _check_name_is_normalized(self, name: str, decls: cabc.Sequence[str]) -> None:
         """Warn about an explicit name Click 9.0 will spell differently.
@@ -3970,14 +3977,7 @@ class Option(Parameter):
         extra: types.OptionHelpExtra = {}
 
         if self.show_envvar:
-            envvar = self.envvar
-
-            if not envvar and (
-                self.allow_from_autoenv
-                and ctx.auto_envvar_prefix is not None
-                and self.name
-            ):
-                envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+            envvar = self.envvar or self._get_auto_envvar_name(ctx)
 
             if envvar:
                 if isinstance(envvar, str):
@@ -4098,6 +4098,17 @@ class Option(Parameter):
             **prompt_kwargs,
         )
 
+    def _get_auto_envvar_name(self, ctx: Context | None) -> str | None:
+        if (
+            self.allow_from_autoenv
+            and ctx is not None
+            and ctx.auto_envvar_prefix is not None
+            and self.name
+        ):
+            return f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+
+        return None
+
     def resolve_envvar_value(self, ctx: Context) -> str | None:
         """:class:`Option` resolves its environment variable the same way as
         :func:`Parameter.resolve_envvar_value`, but it also supports
@@ -4113,8 +4124,9 @@ class Option(Parameter):
         if rv is not None:
             return rv
 
-        if self.allow_from_autoenv and ctx.auto_envvar_prefix is not None and self.name:
-            envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+        envvar = self._get_auto_envvar_name(ctx)
+
+        if envvar is not None:
             rv = os.environ.get(envvar)
 
             if rv:
